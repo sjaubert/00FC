@@ -72,6 +72,16 @@ footer{text-align:center;font-size:.75rem;color:var(--gris);padding:18px 0 6px;l
   body{background:#fff}
   .carte{box-shadow:none;break-inside:avoid}
 }
+
+.tabs{display:flex;gap:8px;flex-wrap:wrap;margin:14px 0 0}
+.tabs button{padding:8px 16px;font-size:.88rem;background:var(--blanc);color:var(--bleu);border:1.5px solid var(--bleu)}
+.tabs button.on{background:var(--bleu);color:#fff}
+.tag{display:inline-block;font-size:.74rem;font-weight:700;padding:2px 8px;border-radius:12px;margin:0 2px;vertical-align:middle}
+.tag.n2{background:#e6f5ec;color:var(--vert);border:1px solid #b7e0c6}
+.tag.n1{background:#fff8e1;color:#8a5a00;border:1px solid var(--or)}
+td.niv0{color:#a8b4c0}td.niv1{background:#fff8e1;font-weight:700;color:#8a5a00;text-align:center}td.niv2{background:#e6f5ec;font-weight:700;color:var(--vert);text-align:center}
+td.cnt{text-align:center;white-space:nowrap}
+.sous{font-size:.85rem;color:var(--gris);margin:14px 0 6px;font-weight:600}
 </style>
 </head>
 <body>
@@ -92,8 +102,9 @@ footer{text-align:center;font-size:.75rem;color:var(--gris);padding:18px 0 6px;l
   </section>
 
   <section id="contenu" class="hidden">
+    <div class="tabs noprint" id="tabsSem"></div>
     <div class="carte">
-      <h2>Vue d'ensemble</h2>
+      <h2 id="titreVue">Vue d'ensemble</h2>
       <div class="kpis" id="kpis"></div>
       <div class="fam" id="famGlobal"></div>
     </div>
@@ -105,6 +116,8 @@ footer{text-align:center;font-size:.75rem;color:var(--gris);padding:18px 0 6px;l
     </div>
 
     <div id="detail"></div>
+
+    <div class="carte" id="cumul"></div>
   </section>
 
   <section class="carte noprint">
@@ -112,7 +125,7 @@ footer{text-align:center;font-size:.75rem;color:var(--gris);padding:18px 0 6px;l
     <p class="expl">Collez ici le code ou le lien transmis par une table, puis validez.</p>
     <textarea id="colle" rows="3" placeholder="Collez le code ici"></textarea>
     <button id="btnAjout" style="margin-top:10px">Ajouter cette équipe</button>
-    <div class="avert">Une équipe déjà présente est remplacée par la version la plus récente de son bilan. Les données restent dans ce navigateur, rien n'est envoyé.</div>
+    <div class="avert">Une équipe déjà présente pour la même semaine est remplacée par la version la plus récente de son bilan. Les données restent dans ce navigateur, rien n'est envoyé.</div>
     <button class="ln" id="btnVider" style="margin-top:10px">Effacer toute la séance</button>
   </section>
 
@@ -127,12 +140,17 @@ document.getElementById('logo').src = LOGO;
 const $ = id => document.getElementById(id);
 const CLE = 'kanban_synthese_v1';
 const PAR_CODE = Object.fromEntries(CARTES.map(c => [c.code, c]));
+const POSTES = ['Engrenages','Carters','Couronnes A','Couronnes B','Montage'];
 
-let EQ = [];   // [{nom, lignes:[{h,d1,code,d2}]}]
+let EQ = [];   // [{nom, sem, prog:[5 niveaux]|null, smed:[5 niveaux]|null, lignes:[{h,d1,code,d2,niv}]}]
+let SEM = null;
 
 /* ---------- stockage ---------- */
 function sauver(){ try{ localStorage.setItem(CLE, JSON.stringify(EQ)); }catch(e){} }
-function charger(){ try{ const v = localStorage.getItem(CLE); if (v) EQ = JSON.parse(v); }catch(e){} }
+function charger(){
+  try{ const v = localStorage.getItem(CLE); if (v) EQ = JSON.parse(v); }catch(e){}
+  EQ.forEach(e => { if (!e.sem) e.sem = 1; });
+}
 
 /* ---------- decodage ---------- */
 function unb64u(s){
@@ -143,28 +161,38 @@ function unb64u(s){
   for (let i = 0; i < bin.length; i++) oct[i] = bin.charCodeAt(i);
   return new TextDecoder().decode(oct);
 }
+/* Format : nom | lignes | semaine | niveaux incidents | niveaux changement de serie
+   ligne : h,d1  |  h,d1,code,d2  |  h,d1,code,,niveau (pas de 2e de : poste protege ou niveau 1)
+   Les bilans de l'ancien format (nom | lignes) restent lisibles : semaine 1, pas de niveaux. */
 function lireCode(brut){
   let s = (brut || '').trim();
   const m = s.match(/[#&]e=([A-Za-z0-9\-_]+)/);
   if (m) s = m[1];
   s = s.replace(/\s+/g,'');
   if (!s) throw new Error('Code vide.');
-  const txt = unb64u(s);
-  const i = txt.indexOf('|');
-  if (i < 0) throw new Error('Format non reconnu.');
-  const nom = txt.slice(0,i).trim() || 'Équipe';
-  const lignes = txt.slice(i+1).split(';').filter(Boolean).map(l=>{
+  const parts = unb64u(s).split('|');
+  if (parts.length < 2) throw new Error('Format non reconnu.');
+  const nom = parts[0].trim() || 'Équipe';
+  const sem = parseInt(parts[2],10) || 1;
+  const prog = (parts[3] && /^[0-2]{5}$/.test(parts[3])) ? parts[3].split('').map(Number) : null;
+  const smed = (parts[4] && /^[0-2]{5}$/.test(parts[4])) ? parts[4].split('').map(Number) : null;
+  const lignes = parts[1].split(';').filter(Boolean).map(l=>{
     const p = l.split(',');
     const o = { h: parseInt(p[0],10), d1: parseInt(p[1],10) };
-    if (p.length >= 4){ o.code = p[2]; o.d2 = parseInt(p[3],10); }
+    if (p.length >= 4){
+      o.code = p[2];
+      o.d2 = p[3] === '' ? null : parseInt(p[3],10);
+      o.niv = p[4] ? parseInt(p[4],10) : 0;
+    }
     if (!Number.isFinite(o.h) || !Number.isFinite(o.d1)) throw new Error('Code abîmé.');
     return o;
   });
-  return { nom, lignes };
+  return { nom, sem, prog, smed, lignes };
 }
 function ajouter(eq){
-  const i = EQ.findIndex(e => e.nom.toLowerCase() === eq.nom.toLowerCase());
+  const i = EQ.findIndex(e => e.nom.toLowerCase() === eq.nom.toLowerCase() && e.sem === eq.sem);
   if (i >= 0) EQ[i] = eq; else EQ.push(eq);
+  SEM = eq.sem;
   sauver(); rendre();
   return i >= 0;
 }
@@ -187,10 +215,17 @@ function deSVG(v,t){
 function effet(l){
   const c = PAR_CODE[l.code];
   if (!c) return 'Carte ' + l.code + ' inconnue';
+  if (l.niv === 2) return 'Aucun effet (poste protégé, niveau 2)';
+  if (l.niv === 1) return c.gravites[0].effet + ' (niveau 1)';
   const g = c.gravites.find(x => x.des.includes(l.d2));
   return g ? g.effet : 'Gravité introuvable pour le dé ' + l.d2;
 }
+function desHtml(l, t){
+  return l.d2 ? deSVG(l.d1,t) + ' puis ' + deSVG(l.d2,t)
+              : deSVG(l.d1,t) + ' <span class="tag n' + l.niv + '">niveau ' + l.niv + '</span>';
+}
 const esc = s => String(s).replace(/[&<>"]/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[ch]));
+const pl = (n, un, plur) => n + ' ' + (n>1 ? plur : un);
 
 /* ---------- rendu ---------- */
 function kpi(v,l){ return `<div class="kpi"><div class="v">${v}</div><div class="l">${l}</div></div>`; }
@@ -198,14 +233,24 @@ function rendre(){
   if (!EQ.length){ $('vide').classList.remove('hidden'); $('contenu').classList.add('hidden'); return; }
   $('vide').classList.add('hidden'); $('contenu').classList.remove('hidden');
 
-  const inc = EQ.flatMap(e => e.lignes.filter(l => l.code));
-  const maxH = Math.max(...EQ.flatMap(e => e.lignes.map(l => l.h)), 0);
-  const jets = EQ.reduce((s,e)=>s+e.lignes.length, 0);
+  const sems = [...new Set(EQ.map(e => e.sem))].sort((a,b)=>a-b);
+  if (SEM === null || !sems.includes(SEM)) SEM = sems[sems.length-1];
+  $('tabsSem').innerHTML = sems.map(x => `<button class="${x===SEM?'on':''}" data-s="${x}">Semaine ${x}</button>`).join('');
+  $('tabsSem').querySelectorAll('button').forEach(b => { b.onclick = ()=>{ SEM = parseInt(b.dataset.s,10); rendre(); }; });
+  $('titreVue').textContent = "Vue d'ensemble, semaine " + SEM;
+
+  const eqs = EQ.filter(e => e.sem === SEM);
+  const inc = eqs.flatMap(e => e.lignes.filter(l => l.code));
+  const maxH = Math.max(...eqs.flatMap(e => e.lignes.map(l => l.h)), 0);
+  const jets = eqs.reduce((s,e)=>s+e.lignes.length, 0);
+  const ev = inc.filter(l => l.niv === 2).length;
+  const red = inc.filter(l => l.niv === 1).length;
   $('kpis').innerHTML =
-    kpi(EQ.length, EQ.length>1?'équipes':'équipe') +
+    kpi(eqs.length, eqs.length>1?'équipes':'équipe') +
     kpi(maxH, maxH>1?'heures jouées':'heure jouée') +
     kpi(inc.length, inc.length>1?'incidents':'incident') +
-    kpi(jets ? Math.round(inc.length*100/jets)+' %' : '-', "taux d'incident");
+    kpi(jets ? Math.round(inc.length*100/jets)+' %' : '-', "taux d'incident") +
+    (SEM >= 2 ? kpi(ev, ev>1?'évités (niveau 2)':'évité (niveau 2)') + kpi(red, red>1?'réduits (niveau 1)':'réduit (niveau 1)') : '');
 
   const FAM = {Q:'Qualité', P:'Panne', E:'Effectifs', A:'Appros'};
   const cnt = {};
@@ -213,57 +258,103 @@ function rendre(){
   $('famGlobal').innerHTML = Object.keys(FAM).map(f =>
     `<span>${FAM[f]} : <b>${cnt[f]||0}</b></span>`).join('');
 
-  let th = '<thead><tr><th>Heure</th>' + EQ.map(e=>`<th>${esc(e.nom)}</th>`).join('') + '</tr></thead><tbody>';
+  let th = '<thead><tr><th>Heure</th>' + eqs.map(e=>`<th>${esc(e.nom)}</th>`).join('') + '</tr></thead><tbody>';
   for (let h = 1; h <= maxH; h++){
     th += `<tr><td class="h">${h}</td>`;
-    for (const e of EQ){
+    for (const e of eqs){
       const l = e.lignes.find(x => x.h === h);
       if (!l) th += '<td class="rien">non joué</td>';
       else if (!l.code) th += `<td class="rien">${deSVG(l.d1,20)} rien</td>`;
-      else th += `<td><span class="code ${l.code[0]}">${esc(l.code)}</span>${deSVG(l.d2,20)}<br><span class="eff">${esc(effet(l))}</span></td>`;
+      else th += `<td><span class="code ${l.code[0]}">${esc(l.code)}</span>${desHtml(l,20)}<br><span class="eff">${esc(effet(l))}</span></td>`;
     }
     th += '</tr>';
   }
   $('croise').innerHTML = th + '</tbody>';
 
-  $('detail').innerHTML = EQ.map((e,idx)=>{
+  $('detail').innerHTML = eqs.map(e=>{
+    const idx = EQ.indexOf(e);
     const ic = e.lignes.filter(l=>l.code);
     const lignes = ic.length ? ic.map(l=>{
       const c = PAR_CODE[l.code];
       return `<tr><td class="h">${l.h}</td>
         <td><span class="code ${l.code[0]}">${esc(l.code)}</span></td>
         <td>${c ? esc(c.atelier) : '-'}</td>
-        <td>${deSVG(l.d1,20)} puis ${deSVG(l.d2,20)}</td>
+        <td>${desHtml(l,20)}</td>
         <td><span class="eff">${esc(effet(l))}</span><br><span style="font-size:.82rem;color:var(--gris)">${c ? esc(c.enonce) : ''}</span></td></tr>`;
-    }).join('') : '<tr><td colspan="5" class="rien">Aucun incident sur la séance.</td></tr>';
+    }).join('') : '<tr><td colspan="5" class="rien">Aucun incident cette semaine.</td></tr>';
+    const liste = a => POSTES.map((p,i)=> `${esc(p)} <b>${a[i]}</b>`).join(' · ');
+    const niveaux =
+      ((e.smed && e.smed.some(v=>v>0)) ? `<p class="expl" style="margin:0 0 8px">Niveaux « Changement de série » en fin de semaine : ${liste(e.smed)}</p>` : '') +
+      ((e.prog && e.prog.some(v=>v>0)) ? `<p class="expl" style="margin:0 0 8px">Niveaux « Moins d'incidents » en fin de semaine : ${liste(e.prog)}</p>` : '');
     return `<div class="carte">
       <div class="eq-head">
         <span class="nom">${esc(e.nom)}</span>
-        <span class="meta">${e.lignes.length} heure${e.lignes.length>1?'s':''}, ${ic.length} incident${ic.length>1?'s':''}
+        <span class="meta">${pl(e.lignes.length,'heure','heures')}, ${pl(ic.length,'incident','incidents')}
           <button class="mini noprint" data-sup="${idx}" style="margin-left:10px">Retirer</button></span>
       </div>
+      ${niveaux}
       <div class="tbl-wrap"><table><thead><tr><th>H</th><th>Carte</th><th>Atelier</th><th>Dés</th><th>Conséquence</th></tr></thead>
       <tbody>${lignes}</tbody></table></div>
     </div>`;
   }).join('');
-
   $('detail').querySelectorAll('[data-sup]').forEach(b=>{
     b.onclick = ()=>{ EQ.splice(parseInt(b.dataset.sup,10),1); sauver(); rendre(); };
   });
+
+  rendreCumul(sems);
+}
+
+/* ---------- vue sur toute la seance ---------- */
+function rendreCumul(sems){
+  const noms = []; EQ.forEach(e => { if (!noms.some(n => n.toLowerCase() === e.nom.toLowerCase())) noms.push(e.nom); });
+  const trouve = (nom, s) => EQ.find(e => e.sem === s && e.nom.toLowerCase() === nom.toLowerCase());
+  let h = '<h2>Sur toute la séance</h2><p class="expl">Incidents par équipe et par semaine. Entre parenthèses : incidents évités (niveau 2) et gravités réduites (niveau 1).</p>';
+  h += '<div class="tbl-wrap"><table><thead><tr><th>Équipe</th>' + sems.map(s=>`<th>Semaine ${s}</th>`).join('') + '</tr></thead><tbody>';
+  for (const n of noms){
+    h += `<tr><td class="h">${esc(n)}</td>`;
+    for (const s of sems){
+      const e = trouve(n, s);
+      if (!e){ h += '<td class="cnt rien">-</td>'; continue; }
+      const ic = e.lignes.filter(l => l.code);
+      const ev = ic.filter(l => l.niv === 2).length, red = ic.filter(l => l.niv === 1).length;
+      h += `<td class="cnt">${ic.length}` + (ev || red ? ` <span class="expl" style="font-size:.8rem">(${ev} évité${ev>1?'s':''}, ${red} réduit${red>1?'s':''})</span>` : '') + '</td>';
+    }
+    h += '</tr>';
+  }
+  h += '</tbody></table></div>';
+  const tabNiv = (cle, titre)=>{
+    const avec = EQ.filter(e => e[cle] && e.sem >= 2);
+    if(!avec.length) return '';
+    let t = '<div class="sous">' + titre + ' en fin de semaine (0, 1 ou 2)</div>';
+    t += '<div class="tbl-wrap"><table><thead><tr><th>Équipe</th><th>Semaine</th>' + POSTES.map(p=>`<th>${p}</th>`).join('') + '</tr></thead><tbody>';
+    for (const n of noms){
+      for (const s of sems){
+        const e = trouve(n, s);
+        if (!e || !e[cle] || s < 2) continue;
+        t += `<tr><td class="h">${esc(n)}</td><td class="cnt">${s}</td>` + e[cle].map(v=>`<td class="niv${v}">${v}</td>`).join('') + '</tr>';
+      }
+    }
+    return t + '</tbody></table></div>';
+  };
+  const t1 = tabNiv('smed', 'Niveaux « Changement de série »'), t2 = tabNiv('prog', 'Niveaux « Moins d\'incidents »');
+  if (t1 || t2) h += t1 + t2 + '<p class="expl" style="margin-top:8px">Ces niveaux sont déclarés par les équipes. Comparez-les à la feuille Relevé des progrès.</p>';
+  $('cumul').innerHTML = h;
 }
 
 /* ---------- evenements ---------- */
+const etiquette = eq => esc(eq.nom) + ', semaine ' + eq.sem;
 $('btnAjout').onclick = ()=>{
   try {
     const eq = lireCode($('colle').value);
     const remp = ajouter(eq);
     $('colle').value = '';
-    message((remp ? 'Bilan mis à jour pour ' : 'Équipe ajoutée : ') + esc(eq.nom) + '.', true);
+    message((remp ? 'Bilan mis à jour pour ' : 'Bilan ajouté : ') + etiquette(eq) + '.', true);
   } catch(e){ message('Code illisible. ' + esc(e.message), false); }
 };
 $('btnVider').onclick = ()=>{
   if (!EQ.length) return;
-  EQ = []; sauver(); rendre();
+  if (!confirm('Effacer toutes les équipes et toutes les semaines de cette séance ?')) return;
+  EQ = []; SEM = null; sauver(); rendre();
   message('Séance effacée.', true);
 };
 
@@ -272,7 +363,7 @@ function recoit(src){
   try {
     const eq = lireCode(src);
     const remp = ajouter(eq);
-    message((remp ? 'Bilan mis à jour pour ' : 'Équipe ajoutée : ') + esc(eq.nom) + '.', true);
+    message((remp ? 'Bilan mis à jour pour ' : 'Bilan ajouté : ') + etiquette(eq) + '.', true);
   } catch(e){ message('Code reçu illisible. ' + esc(e.message), false); }
   history.replaceState(null, '', location.pathname);
 }

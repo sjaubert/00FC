@@ -70,6 +70,8 @@ Pour en afficher une : clic droit sur la miniature, puis "Afficher la diapositiv
 
 La diapo animateur "Le dé virtuel" porte le QR code de la page `sjaubert.github.io/00FC/OI/jeu_du_kanban/tirage_incidents/`. Une équipe, un appareil. Avec un seul dé papier, tout le monde subit le même tirage. Avec le dé virtuel, chaque table tire le sien. Les règles sont identiques : seuls les tirages diffèrent d'une table à l'autre.
 
+**Progrès « Moins d'incidents ».** Dès la semaine 2, la page propose un panneau où chaque équipe reporte ses niveaux de changement de série et de moins d'incidents, poste par poste. La page compte les points reçus à chaque moment de choix (2, 3 puis 4 points, aux heures 1 et 17) et bloque tout niveau qui dépasse le solde. Au tirage d'une carte, un poste protégé (niveau 2) rend l'incident sans effet et le niveau 1 applique la première ligne de la carte. Dans les deux cas, il n'y a pas de dé de gravité. Huit cartes ne visent pas un poste précis (E2, E3, E6, P23, Q14, Q27, Q28, A10) : le guide est muet, l'animateur arbitre. Le compteur d'heures repart de 1 chaque semaine, avec un bilan par semaine. Détails dans le LISEZ-MOI de la page.
+
 ---
 
 ## Points d'attention avant la séance
